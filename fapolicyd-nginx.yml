@@ -1,0 +1,11 @@
+--- 
+- name: setup nginx on fapol01
+  hosts: fapol02 # or all 
+  gather_facts: false 
+  become: true 
+
+  tasks: 
+    - name: Install nginx 
+      ansible.builtin.package:
+        name: nginx 
+        state: present 

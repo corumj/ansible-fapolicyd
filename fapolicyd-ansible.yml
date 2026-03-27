@@ -1,0 +1,31 @@
+--- 
+- name: setup custom fapolicy rule for /tmp/ls 
+  hosts: fapol01 # or all 
+  gather_facts: false 
+
+  tasks: 
+    - name: Copy rule into place for ansible
+      ansible.builtin.copy: 
+        content: | 
+          allow perm=any exe=/usr/libexec/platform-python3.6 : dir=/home/sysadmin/.ansible/tmp/ trust=0
+        dest: /etc/fapolicyd/rules.d/80-ansible.rules  
+      become: true 
+
+    - name: Check the rule has changed 
+      ansible.builtin.shell:
+        cmd: fagenrules --check 
+      register: rule_check 
+      changed_when: "'Rules have changed' in rule_check.stdout"
+      become: yes 
+
+    - name: Update rules  
+      ansible.builtin.shell:
+        cmd: fagenrules --load 
+      when: rule_check.changed
+      become: yes 
+
+    - name: Restart fapolicyd 
+      ansible.builtin.service:
+        name: fapolicyd 
+        state: restarted 
+      become: yes 

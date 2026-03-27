@@ -1,0 +1,48 @@
+--- 
+- name: setup custom fapolicy rule for /tmp/ls 
+  hosts: fapol01 # or all 
+  gather_facts: false 
+
+  tasks: 
+    - name: copy ls to /tmp/ls for our "custom" app
+      ansible.builtin.copy:
+        src: /bin/ls
+        dest: /tmp/ls 
+        owner: sysadmin 
+        group: sysadmin 
+        mode: 'u=rwx,g=rx,o=rx'
+
+    - name: get sha checksum of /tmp/ls 
+      ansible.builtin.stat:
+        path: /tmp/ls 
+        checksum_algorithm: "sha256"
+      register: file_stat 
+
+    - debug: 
+        var: file_stat.stat.checksum 
+
+    - name: Copy rule into place for ls
+      ansible.builtin.copy: 
+        content: | 
+          allow perm=execute exe=/usr/bin/bash trust=1 : sha256hash={{ file_stat.stat.checksum }}
+        dest: /etc/fapolicyd/rules.d/80-tmpls.rules  
+      become: true 
+
+    - name: Check the rule has changed 
+      ansible.builtin.shell:
+        cmd: fagenrules --check 
+      register: rule_check 
+      changed_when: "'Rules have changed' in rule_check.stdout"
+      become: yes 
+
+    - name: Update rules  
+      ansible.builtin.shell:
+        cmd: fagenrules --load 
+      when: rule_check.changed
+      become: yes 
+
+    - name: Restart fapolicyd 
+      ansible.builtin.service:
+        name: fapolicyd 
+        state: restarted 
+      become: yes 

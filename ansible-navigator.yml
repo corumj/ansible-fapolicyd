@@ -1,0 +1,16 @@
+---
+ansible-navigator:
+  execution-environment:
+    container-engine: podman
+    enabled: true
+    #image: aap.aj.peripatetic.us/homelab_ee:1.6
+    # image: registry.redhat.io/ansible-automation-platform-24/ee-supported-rhel9:latest
+    # image: quay.io/jerrycorum/homelab_ee:1.12
+    image: quay.io/deversmarht/compliance_ee:2.0
+    pull:
+      policy: missing
+  playbook-artifact:
+    enable: False
+  logging:
+    level: critical
+  mode: stdout

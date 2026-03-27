@@ -1,0 +1,138 @@
+--- 
+- name: Provision servers to test fapolicyd with 
+  hosts: winter 
+  tags: 
+    - provision 
+    - never 
+  
+  become: true 
+
+  tasks: 
+    - name: Ensure kickstart files exist where libvirt can grab them 
+      ansible.builtin.template:
+        src: "ks/{{ item }}" 
+        dest: "/var/lib/libvirt/boot/{{ item }}"
+        owner: qemu 
+        group: qemu 
+        mode: "0600"
+      loop: 
+        - "rhel8.10.ks"
+        - "rhel9.7.ks"
+        - "rhel10.1.ks"
+
+    - name: Create vms for fapolicyd
+      community.libvirt.virt_install:
+        name: "{{ item.key }}"
+        state: present
+        memory: "{{ item.value.vm_memory }}"
+        vcpus: "{{ item.value.vm_vcpus }}"
+        location: "/var/lib/libvirt/images/{{ item.value.vm_install_iso }}"
+        disks:
+          - path: "/var/lib/libvirt/images/{{ item.key }}.qcow2"
+            size: "{{ item.value.vm_disk_size | default('30') }}"
+        osinfo:
+          name: "{{ item.value.vm_osinfo_name }}"
+        graphics:
+          type: vnc
+        networks:
+          - bridge: bridge0
+            model:
+              type: virtio  
+            mac:
+              address: "{{ item.value.vm_mac_address }}"
+        initrd_inject: "/var/lib/libvirt/boot/{{ item.value.vm_kickstart_file }}"
+        extra_args: "inst.ks=file://{{ item.value.vm_kickstart_file }}"           
+      loop: "{{ fapolicyd_systems | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+
+    - name: Wait for kickstart to complete and shutdown vms
+      community.libvirt.virt:
+        name: "{{ item.key }}"
+        command: status
+      register: vm_status
+      until: vm_status.status == 'shutdown'
+      retries: 20
+      delay: 60
+      loop: "{{ fapolicyd_systems | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+
+    - name: Start up the VMs
+      community.libvirt.virt:
+        name: "{{ item.key }}"
+        state: running
+      loop: "{{ fapolicyd_systems | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+
+    - name: Pause to give vms startup time 
+      ansible.builtin.pause:
+        seconds: 10 
+
+    - name: Refresh dynamic inventory
+      ansible.builtin.meta:
+        refresh_inventory
+
+- name: VM registration
+  hosts: fapolicyd_systems
+  tags: 
+    - register 
+    - never 
+
+  become: true 
+
+  tasks:
+    - name: Register with rhc to ensure repos are available 
+      ansible.builtin.include_role:
+        name: redhat.rhel_system_roles.rhc
+      vars:
+        rhc_state: present 
+        rhc_auth:
+          login:
+            username: "{{ rh_username }}"
+            password: "{{ rh_password }}"
+
+- name: enable fapolicyd with rhel system role 
+  hosts: fapolicyd_systems
+  become: yes 
+
+  tags:
+    - fapolicyd 
+    - never 
+
+  vars:
+    fapolicyd_setup_enable_service: true
+    fapolicyd_setup_permissive: true 
+    fapolicyd_setup_integrity: sha256
+    fapolicyd_setup_trust: rpmdb,file
+    fapolicyd_add_trusted_file:
+      - /etc/passwd
+      - /etc/fapolicyd/fapolicyd.conf
+      - /etc/krb5.conf
+      
+  tasks:
+    - name: run fapolicyd system role 
+      ansible.builtin.include_role:
+        name: redhat.rhel_system_roles.fapolicyd
+
+    - name: set the audit subsystem for recording fapolicyd events 
+      ansible.builtin.shell: 
+        cmd: auditctl -w /etc/fapolicyd/ -p wa -k fapolicyd_changes && service try-restart auditd 
+      failed_when: false 
+
+- name: Check fanotify logs 
+  hosts: fapolicyd_systems
+  gather_facts: false 
+  become: true 
+  tags:
+    - getinfo
+    - never 
+
+  tasks: 
+    - name: Check audit logs 
+      ansible.builtin.shell:
+        cmd: ausearch -ts recent -m fanotify
+      register: audit 
+      failed_when: "'no matches' in audit.stderr | lower"
+      changed_when: false 

@@ -1,0 +1,12 @@
+.DS_Store
+.python-version
+.lock
+.vscode/
+.ansible
+extra_vars.yml
+manifest.zip
+context/
+ansible-navigator.log 
+ansible.cfg
+inventory/inventory 
+inventory/inventory.libvirt.yml 
